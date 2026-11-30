@@ -82,6 +82,7 @@ class WifiSnapshot:
     rssi_dbm: int | None = None
     profile: str | None = None
     authentication: str | None = None
+    cipher: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

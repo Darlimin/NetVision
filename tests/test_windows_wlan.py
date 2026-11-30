@@ -14,6 +14,7 @@ def test_signatures():
                 "WlanOpenHandle",
                 "WlanEnumInterfaces",
                 "WlanQueryInterface",
+                "WlanGetNetworkBssList",
                 "WlanFreeMemory",
                 "WlanCloseHandle",
             )
@@ -24,6 +25,7 @@ def test_signatures():
         "WlanOpenHandle",
         "WlanEnumInterfaces",
         "WlanQueryInterface",
+        "WlanGetNetworkBssList",
         "WlanFreeMemory",
         "WlanCloseHandle",
     ):
@@ -40,6 +42,7 @@ def test_connected_interface_and_resource_cleanup():
                 "WlanOpenHandle",
                 "WlanEnumInterfaces",
                 "WlanQueryInterface",
+                "WlanGetNetworkBssList",
                 "WlanFreeMemory",
                 "WlanCloseHandle",
             )
@@ -94,6 +97,7 @@ def test_query_error_frees_buffer_and_closes_handle():
                 "WlanOpenHandle",
                 "WlanEnumInterfaces",
                 "WlanQueryInterface",
+                "WlanGetNetworkBssList",
                 "WlanFreeMemory",
                 "WlanCloseHandle",
             )
@@ -139,3 +143,64 @@ def test_native_and_fallback_selection():
     ):
         assert collect_wifi_snapshot("Wi-Fi").ssid == "Test"
         run.assert_called_once()
+
+
+def test_band_and_security_mappings():
+    assert [wlan._band(value, 36) for value in (2412000, 5180000, 5975000)] == [
+        "2.4 GHz",
+        "5 GHz",
+        "6 GHz",
+    ]
+    assert [wlan._band(None, value) for value in (1, 36, 200)] == ["2.4 GHz", "5 GHz", None]
+    assert [wlan._auth(i) for i in (1, 2, 3, 4, 6, 7, 8, 9, 10, 11)] == [
+        "Open",
+        "Shared",
+        "WPA-Enterprise",
+        "WPA-Personal",
+        "WPA2-Enterprise",
+        "WPA2-Personal",
+        "WPA3-Enterprise",
+        "WPA3-Personal",
+        "OWE",
+        "WPA3-Enterprise",
+    ]
+    assert [wlan._cipher(i) for i in (0, 1, 5, 0x101, 2, 4, 8, 9)] == [
+        "None",
+        "WEP",
+        "WEP",
+        "WEP",
+        "TKIP",
+        "CCMP",
+        "GCMP",
+        "GCMP",
+    ]
+    assert wlan._auth(0x80000001) == "Unknown (0x80000001)"
+    assert wlan._cipher(0x80000001) == "Unknown (0x80000001)"
+
+
+def test_frequency_matches_bssid_and_frees_buffer():
+    api = SimpleNamespace(WlanGetNetworkBssList=MagicMock(), WlanFreeMemory=MagicMock())
+    entries = wlan._BssList()
+    entries.size = ctypes.sizeof(entries)
+    entries.count = 1
+    entries.entries[0].bssid[:] = (1, 2, 3, 4, 5, 6)
+    entries.entries[0].frequency = 5975000
+    association = wlan._Association()
+    association.bssid[:] = (1, 2, 3, 4, 5, 6)
+
+    def query(handle, guid, ssid, bss, security, reserved, result):
+        result._obj.value = ctypes.addressof(entries)
+        return 0
+
+    api.WlanGetNetworkBssList.side_effect = query
+    assert wlan._frequency(api, None, wlan._Guid(), association, wlan._Security()) == 5975000
+    api.WlanFreeMemory.assert_called_once()
+    api.WlanFreeMemory.reset_mock()
+
+    def failing_query(handle, guid, ssid, bss, security, reserved, result):
+        result._obj.value = ctypes.addressof(entries)
+        return 5
+
+    api.WlanGetNetworkBssList.side_effect = failing_query
+    assert wlan._frequency(api, None, wlan._Guid(), association, wlan._Security()) is None
+    api.WlanFreeMemory.assert_called_once()

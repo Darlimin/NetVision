@@ -61,6 +61,79 @@ class _Connection(ctypes.Structure):
     ]
 
 
+class _RateSet(ctypes.Structure):
+    _fields_ = [("length", wintypes.ULONG), ("rates", wintypes.USHORT * 126)]
+
+
+class _BssEntry(ctypes.Structure):
+    _fields_ = [
+        ("ssid", _Ssid),
+        ("phy_id", wintypes.ULONG),
+        ("bssid", ctypes.c_ubyte * 6),
+        ("bss_type", wintypes.DWORD),
+        ("phy_type", wintypes.DWORD),
+        ("rssi", wintypes.LONG),
+        ("quality", wintypes.ULONG),
+        ("regulatory", ctypes.c_ubyte),
+        ("beacon", wintypes.USHORT),
+        ("timestamp", ctypes.c_uint64),
+        ("host_timestamp", ctypes.c_uint64),
+        ("capabilities", wintypes.USHORT),
+        ("frequency", wintypes.ULONG),
+        ("rates", _RateSet),
+        ("ie_offset", wintypes.ULONG),
+        ("ie_size", wintypes.ULONG),
+    ]
+
+
+class _BssList(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("count", wintypes.DWORD), ("entries", _BssEntry * 1)]
+
+
+def _band(frequency, channel):
+    if frequency:
+        if 2400000 <= frequency <= 2500000:
+            return "2.4 GHz"
+        if 5150000 <= frequency <= 5925000:
+            return "5 GHz"
+        if 5925001 <= frequency <= 7125000:
+            return "6 GHz"
+        return None
+    if channel and 1 <= channel <= 14:
+        return "2.4 GHz"
+    if channel and 32 <= channel <= 177:
+        return "5 GHz"
+    return None
+
+
+def _auth(code):
+    return {
+        1: "Open",
+        2: "Shared",
+        3: "WPA-Enterprise",
+        4: "WPA-Personal",
+        6: "WPA2-Enterprise",
+        7: "WPA2-Personal",
+        8: "WPA3-Enterprise",
+        9: "WPA3-Personal",
+        10: "OWE",
+        11: "WPA3-Enterprise",
+    }.get(code, f"Unknown (0x{code:X})")
+
+
+def _cipher(code):
+    return {
+        0: "None",
+        1: "WEP",
+        2: "TKIP",
+        4: "CCMP",
+        5: "WEP",
+        8: "GCMP",
+        9: "GCMP",
+        0x101: "WEP",
+    }.get(code, f"Unknown (0x{code:X})")
+
+
 def _configure(api):
     api.WlanOpenHandle.argtypes = (
         wintypes.DWORD,
@@ -85,6 +158,16 @@ def _configure(api):
         ctypes.POINTER(wintypes.DWORD),
     )
     api.WlanQueryInterface.restype = wintypes.DWORD
+    api.WlanGetNetworkBssList.argtypes = (
+        wintypes.HANDLE,
+        ctypes.POINTER(_Guid),
+        ctypes.POINTER(_Ssid),
+        wintypes.DWORD,
+        wintypes.BOOL,
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p),
+    )
+    api.WlanGetNetworkBssList.restype = wintypes.DWORD
     api.WlanFreeMemory.argtypes = (ctypes.c_void_p,)
     api.WlanFreeMemory.restype = None
     api.WlanCloseHandle.argtypes = (wintypes.HANDLE, ctypes.c_void_p)
@@ -112,6 +195,38 @@ def _query(api, handle, guid, opcode, result_type, required=False):
                 raise OSError(status, "WlanQueryInterface failed")
             return None
         return result_type.from_buffer_copy(ctypes.string_at(data, ctypes.sizeof(result_type)))
+    finally:
+        if data.value:
+            api.WlanFreeMemory(data)
+
+
+def _frequency(api, handle, guid, association, security):
+    data = ctypes.c_void_p()
+    try:
+        status = api.WlanGetNetworkBssList(
+            handle,
+            ctypes.byref(guid),
+            ctypes.byref(association.ssid),
+            association.bss_type,
+            security.enabled,
+            None,
+            ctypes.byref(data),
+        )
+        if status or not data.value:
+            return None
+        header = ctypes.cast(data, ctypes.POINTER(_BssList)).contents
+        offset = _BssList.entries.offset
+        if header.size < offset or header.count > (header.size - offset) // ctypes.sizeof(
+            _BssEntry
+        ):
+            return None
+        entries = (_BssEntry * header.count).from_address(data.value + offset)
+        matches = {
+            entry.frequency
+            for entry in entries
+            if bytes(entry.bssid) == bytes(association.bssid) and entry.frequency
+        }
+        return matches.pop() if len(matches) == 1 else None
     finally:
         if data.value:
             api.WlanFreeMemory(data)
@@ -168,14 +283,17 @@ def collect_windows_wifi() -> list[WifiSnapshot] | None:
                         10: "802.11ax",
                         11: "802.11be",
                     }.get(assoc.phy),
-                    band=None,
+                    band=_band(
+                        _frequency(api, handle, info.guid, assoc, connection.security), number
+                    ),
                     channel=str(number) if number else None,
                     signal_pct=min(100, assoc.signal),
                     rx_mbps=assoc.rx / 1000,
                     tx_mbps=assoc.tx / 1000,
                     rssi_dbm=rssi.value if rssi else None,
                     profile=connection.profile or None,
-                    authentication=str(connection.security.authentication),
+                    authentication=_auth(connection.security.authentication),
+                    cipher=_cipher(connection.security.cipher),
                 )
             )
         return snapshots
