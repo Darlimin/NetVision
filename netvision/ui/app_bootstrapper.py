@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from collections import deque
-from PySide6.QtCore import QSettings, QThread, QTimer
+from PySide6.QtCore import QSettings, QThread, QTimer, QRect, Qt
 from PySide6.QtWidgets import QAbstractButton, QMenu, QLabel, QPushButton, QWidgetAction
 from netvision.core.process_inspector import ProcessConnection, ProcessNetworkInfo
 from netvision.core.dns_benchmark import PUBLIC_DNS_PROFILES, DnsResolverProfile
@@ -14,6 +14,8 @@ from netvision.core.system_actions import SystemChange
 from netvision.core.session_journal import JournalStore, SessionJournal
 from netvision.core.session import Scope, StateStore
 from netvision.core.rust_backend import rust_parser_availability
+from netvision.core.settings import SettingsStore
+from PySide6.QtGui import QGuiApplication
 from netvision.core.test_history import TestHistoryStore
 from netvision.core.internet_quality import InternetQualityReport, PublicIpAddresses
 from netvision.core.nat_diagnostics import NatReport
@@ -81,6 +83,8 @@ from netvision.version import window_title
 class AppBootstrapper:
     def bootstrap(self, host, bootstrap, metric_card, sparkline_widget, dispatcher_type):
         host._dashboard_ready = False
+        host._ui_settings = SettingsStore(enabled=bootstrap)
+        preferences = host._ui_settings.load()
         host._dashboard_autoprobe = bootstrap
         host._dashboard_regions_probed = False
         host._dashboard_tls_generation = 0
@@ -236,7 +240,7 @@ class AppBootstrapper:
         host._previous_workspace = "expert"
         host._active_preset: str | None = None
         host._theme = "dark"
-        host._translator = UiTranslator("ru", host)
+        host._translator = UiTranslator(preferences["language"], host)
         host._language = host._translator.language
         host._session_elapsed_seconds = 0
         host._session_timer = host.timer_registry.session
@@ -294,6 +298,23 @@ class AppBootstrapper:
         host._retranslate_ui(host._language)
         host._dashboard_settings = QSettings()
         host._install_dashboard_shell()
+        host.header_panel.language_combo.setCurrentIndex(
+            host.header_panel.language_combo.findData(preferences["language"])
+        )
+        if preferences["theme"] == "light":
+            host._toggle_theme()
+        window = preferences["window"]
+        if window:
+            host.resize(window["width"], window["height"])
+            rect = QRect(window["x"], window["y"], window["width"], window["height"])
+            if any(
+                screen.availableGeometry().intersected(rect).width() >= 96
+                and screen.availableGeometry().intersected(rect).height() >= 96
+                for screen in QGuiApplication.screens()
+            ):
+                host.move(window["x"], window["y"])
+            if window["maximized"]:
+                host.setWindowState(host.windowState() | Qt.WindowState.WindowMaximized)
         host._dashboard_ready = True
         host._dashboard_set_waiting_state()
         host._dashboard_sync_controls()

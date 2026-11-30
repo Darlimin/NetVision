@@ -177,6 +177,7 @@ class TeardownCoordinator(QObject):
         host._dashboard_ready = False
         self._close(host, event)
         if event.isAccepted():
+            host._save_ui_preferences()
             host.timer_registry.stop_all()
             host._save_dashboard_splitter_state(
                 host.core_workspace.dashboard_overview_splitter,

@@ -76,6 +76,42 @@ class DashboardV2Tests(unittest.TestCase):
             self.app.processEvents()
         append_log.assert_called_once_with("Проверка шины")
 
+    def test_preferences_restore_and_offscreen_position(self) -> None:
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from netvision.core.settings import SettingsStore
+
+        with TemporaryDirectory(dir=".test-sandbox") as folder:
+            store = SettingsStore(Path(folder) / "settings.json")
+            store.save(
+                {
+                    "language": "en",
+                    "theme": "light",
+                    "window": {
+                        "width": 1300,
+                        "height": 850,
+                        "x": 50000,
+                        "y": 50000,
+                        "maximized": False,
+                    },
+                }
+            )
+            with patch("netvision.ui.app_bootstrapper.SettingsStore", return_value=store):
+                window = NetVisionDashboardV2(bootstrap=False)
+            try:
+                self.assertEqual(window._theme, "light")
+                self.assertEqual(window._translator.language, "en")
+                self.assertEqual((window.width(), window.height()), (1300, 850))
+                self.assertNotEqual(window.x(), 50000)
+            finally:
+                window._quit_requested = True
+                window._worker_registry.stop_all()
+                window._worker_registry.wait_for_all(10000)
+                window.close()
+                window.deleteLater()
+                self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                self.app.processEvents()
+
     def test_system_network_navigation_and_retranslation(self) -> None:
         from datetime import datetime, timezone
         from netvision.core.traffic_path import (

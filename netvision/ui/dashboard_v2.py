@@ -254,6 +254,7 @@ class NetVisionDashboardV2(QMainWindow):
     def _on_language_changed(self, index: int) -> None:
         language = self.header_panel.language_combo.itemData(index)
         self._translator.set_language(str(language))
+        self._save_ui_preferences()
 
     def _tr(self, text: str) -> str:
         return self._translator.translate(text)
@@ -2874,6 +2875,26 @@ class NetVisionDashboardV2(QMainWindow):
     def _toggle_theme(self) -> None:
         self._inherited__toggle_theme()
         self._apply_dashboard_theme()
+        self._save_ui_preferences()
+
+    def _save_ui_preferences(self) -> None:
+        store = getattr(self, "_ui_settings", None)
+        if store is None:
+            return
+        rect = self.normalGeometry() if self.isMaximized() else self.geometry()
+        store.save(
+            {
+                "language": self._translator.language,
+                "theme": self._theme,
+                "window": {
+                    "width": rect.width(),
+                    "height": rect.height(),
+                    "x": rect.x(),
+                    "y": rect.y(),
+                    "maximized": self.isMaximized(),
+                },
+            }
+        )
 
     def _apply_dashboard_theme(self) -> None:
         style = self._dashboard_dark_style
